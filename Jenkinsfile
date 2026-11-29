@@ -195,6 +195,26 @@ pipeline {
             }
         }
 
+        stage('Load in WSL') {
+            when {
+                expression {
+                    env.TASKFLOW_DEPLOY_ENABLED == 'true' &&
+                        env.TASKFLOW_DEPLOY_MODE == 'wsl' && env.TASKFLOW_WSL_JMETER?.trim()
+                }
+            }
+            steps {
+                sh '''
+                    .venv/bin/python -m scripts.load_test "${TASKFLOW_BASE_URL:-http://127.0.0.1:8001}" \
+                        --jmeter "$TASKFLOW_WSL_JMETER" --output "load-results/$BUILD_NUMBER"
+                '''
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: "load-results/${env.BUILD_NUMBER}/**", allowEmptyArchive: true
+                }
+            }
+        }
+
         stage('Load') {
             when {
                 beforeAgent true
