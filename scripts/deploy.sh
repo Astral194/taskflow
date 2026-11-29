@@ -12,7 +12,7 @@ compose() {
   local directory=$1
   shift
   TASKFLOW_IMAGE="$(cat "$directory/.image")" docker compose \
-    --env-file "$root/.env" -p taskflow -f "$directory/docker-compose.yml" "$@"
+    --env-file "$root/.env" -p "${root##*/}" -f "$directory/docker-compose.yml" "$@"
 }
 
 activate() {

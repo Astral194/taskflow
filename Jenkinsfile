@@ -27,8 +27,10 @@ pipeline {
                     fi
                     if [ "$TASKFLOW_DEPLOY_ENABLED" = true ]; then
                         : "${TASKFLOW_GHCR_IMAGE:?Set TASKFLOW_GHCR_IMAGE}"
-                        : "${TASKFLOW_DEPLOY_HOST:?Set TASKFLOW_DEPLOY_HOST}"
-                        : "${TASKFLOW_BASE_URL:?Set TASKFLOW_BASE_URL}"
+                        if [ "$TASKFLOW_DEPLOY_MODE" != wsl ]; then
+                            : "${TASKFLOW_DEPLOY_HOST:?Set TASKFLOW_DEPLOY_HOST}"
+                            : "${TASKFLOW_BASE_URL:?Set TASKFLOW_BASE_URL}"
+                        fi
                     fi
                 '''
                 stash name: 'load-plan', includes: 'load/**,scripts/__init__.py,scripts/load_test.py,scripts/smoke.py'
@@ -139,7 +141,7 @@ pipeline {
         }
 
         stage('Deploy') {
-            when { expression { env.TASKFLOW_DEPLOY_ENABLED == 'true' } }
+            when { expression { env.TASKFLOW_DEPLOY_ENABLED == 'true' && env.TASKFLOW_DEPLOY_MODE != 'wsl' } }
             steps {
                 withCredentials([
                     sshUserPrivateKey(
@@ -160,17 +162,43 @@ pipeline {
             }
         }
 
+        stage('Deploy to WSL') {
+            when {
+                expression { env.TASKFLOW_DEPLOY_ENABLED == 'true' && env.TASKFLOW_DEPLOY_MODE == 'wsl' }
+            }
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'taskflow-ghcr-push',
+                    usernameVariable: 'GHCR_USER',
+                    passwordVariable: 'GHCR_TOKEN'
+                )]) {
+                    sh 'bash scripts/jenkins_deploy_wsl.sh'
+                }
+            }
+        }
+
+
         stage('Smoke') {
             when { expression { env.TASKFLOW_DEPLOY_ENABLED == 'true' } }
             steps {
-                sh '.venv/bin/python scripts/smoke.py "$TASKFLOW_BASE_URL"'
+                sh '''
+                    if [ "$TASKFLOW_DEPLOY_MODE" = wsl ]; then
+                        release="$HOME/taskflow-wsl/current"
+                        TASKFLOW_IMAGE="$(cat "$release/.image")" docker compose \
+                            --env-file "$HOME/taskflow-wsl/.env" -p taskflow-wsl \
+                            -f "$release/docker-compose.yml" exec -T api \
+                            python - http://127.0.0.1:8000 < scripts/smoke.py
+                    else
+                        .venv/bin/python scripts/smoke.py "$TASKFLOW_BASE_URL"
+                    fi
+                '''
             }
         }
 
         stage('Load') {
             when {
                 beforeAgent true
-                expression { env.TASKFLOW_DEPLOY_ENABLED == 'true' }
+                expression { env.TASKFLOW_DEPLOY_ENABLED == 'true' && env.TASKFLOW_DEPLOY_MODE != 'wsl' }
             }
             agent { label 'taskflow-load && !taskflow-build' }
             steps {

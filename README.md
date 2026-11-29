@@ -128,6 +128,17 @@ python scripts/smoke.py http://127.0.0.1:8000
 3. Создайте в Jenkins задачу типа **Pipeline**. Выберите **Pipeline script from SCM → Git**, укажите URL GitHub, ветку `*/main` и Script Path `Jenkinsfile`. Для приватного GitHub-репозитория выберите отдельные Credentials с правом чтения кода.
 4. Нажмите **Build Now**. После первого прогона Jenkins проверяет изменения в репозитории примерно каждые пять минут. Результаты pytest видны в **Test Result**, отчёт Trivy и журналы Compose — в артефактах сборки. [Документация Jenkins Pipeline](https://www.jenkins.io/doc/book/pipeline/jenkinsfile/)
 
+### Деплой на той же машине через WSL
+
+В настройках узла `taskflow-build` добавьте в **Node Properties → Environment variables** две переменные:
+
+- `TASKFLOW_DEPLOY_ENABLED=true`
+- `TASKFLOW_DEPLOY_MODE=wsl`
+
+Должны быть настроены адрес `TASKFLOW_GHCR_IMAGE` и Credentials `taskflow-ghcr-push`, которые уже использует публикация. Jenkins скачает образ из GHCR и запустит его как отдельный Compose-проект `taskflow-wsl`. На первом запуске он создаст `~/taskflow-wsl/.env` со случайными паролями и сохранит его для следующих релизов. Используются отдельные тома. Swagger будет на http://localhost:8001/docs, Prometheus на http://localhost:9091 и Grafana на http://localhost:3001.
+
+В этом режиме выполняются стадии `Deploy to WSL` и `Smoke`. Сценарий проверяет деплой на той же машине, где работает агент сборки. Для зачёта Б2 нужен удалённый стенд по схеме ниже. Стадия JMeter запускается при деплое на отдельный стенд.
+
 ### Публикация и деплой
 
 Подготовьте отдельный Linux-сервер с Docker, Compose, Bash и `flock`. Jenkins подключается к нему по SSH отдельным пользователем с доступом к Docker. Для JMeter подключите Linux-агент с меткой `taskflow-load` на другой машине. Установите на нём Python 3.12, Java и JMeter 5.6.3, доступный как `jmeter` в `PATH`.
