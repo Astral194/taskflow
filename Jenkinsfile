@@ -71,18 +71,16 @@ pipeline {
             steps {
                 sh '''
                     rm -f trivy.json
-                    scan_dir="$(mktemp -d "$PWD/.trivy-XXXXXX")"
-                    trap 'rm -rf -- "$scan_dir"' EXIT
-                    docker save -o "$scan_dir/image.tar" "$LOCAL_IMAGE"
+                    image_archive="$(mktemp)"
+                    trap 'rm -f -- "$image_archive"' EXIT
+                    docker save "$LOCAL_IMAGE" > "$image_archive"
                     scan_status=0
-                    docker run --rm --user "$(id -u):$(id -g)" -v "$scan_dir:/scan" \
-                        ghcr.io/aquasecurity/trivy:0.76.2 image --input /scan/image.tar \
-                        --cache-dir /scan/cache --scanners vuln,secret \
-                        --severity HIGH,CRITICAL --exit-code 1 \
-                        --format json --output /scan/trivy.json || scan_status=$?
-                    if [ -f "$scan_dir/trivy.json" ]; then
-                        mv "$scan_dir/trivy.json" trivy.json
-                    fi
+                    docker run --rm -i --entrypoint /bin/sh ghcr.io/aquasecurity/trivy:0.76.2 -c '
+                        cat > /tmp/image.tar &&
+                        exec trivy image --input /tmp/image.tar --scanners vuln,secret \
+                            --severity HIGH,CRITICAL --exit-code 1 --format json
+                    ' < "$image_archive" > trivy.json || scan_status=$?
+                    if [ ! -s trivy.json ]; then rm -f trivy.json; fi
                     exit "$scan_status"
                 '''
             }
