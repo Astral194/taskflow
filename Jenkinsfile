@@ -78,10 +78,11 @@ pipeline {
                     docker run --rm -i --entrypoint /bin/sh ghcr.io/aquasecurity/trivy:0.76.2 -c '
                         cat > /tmp/image.tar &&
                         exec trivy image --input /tmp/image.tar --scanners vuln,secret \
-                            --severity HIGH,CRITICAL --exit-code 1 --format json
+                            --severity HIGH,CRITICAL --format json
                     ' < "$image_archive" > trivy.json || scan_status=$?
                     if [ ! -s trivy.json ]; then rm -f trivy.json; fi
-                    exit "$scan_status"
+                    if [ "$scan_status" -ne 0 ]; then exit "$scan_status"; fi
+                    .venv/bin/python scripts/check_trivy.py trivy.json
                 '''
             }
             post {
