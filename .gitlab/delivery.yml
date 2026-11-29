@@ -1,0 +1,48 @@
+stages: [deploy, smoke, load]
+
+deploy:
+  stage: deploy
+  image: alpine:3.23
+  environment:
+    name: staging
+    url: $TASKFLOW_BASE_URL
+  before_script:
+    - apk add --no-cache openssh-client
+    - chmod 600 "$SSH_PRIVATE_KEY"
+  script:
+    - tar -czf taskflow-release.tar.gz docker-compose.yml monitoring scripts
+    - |
+      target="$DEPLOY_USER@$DEPLOY_HOST"
+      ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$SSH_KNOWN_HOSTS" \
+        -i "$SSH_PRIVATE_KEY" "$target" \
+        "umask 077; mkdir -p taskflow/releases; release=\$(mktemp -d taskflow/releases/$CI_COMMIT_SHA.XXXXXXXX) && tar -xzf - -C \"\$release\" && chmod -R a+rX \"\$release/monitoring\" && bash \"\$release/scripts/deploy.sh\" deploy \"$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA\"" \
+        < taskflow-release.tar.gz
+
+smoke:
+  stage: smoke
+  image: python:3.12-slim-bookworm
+  script:
+    - python scripts/smoke.py "$TASKFLOW_BASE_URL"
+
+load:
+  stage: load
+  image: python:3.12-slim-bookworm
+  tags: [taskflow-load]
+  variables:
+    JMETER_VERSION: "5.6.3"
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y --no-install-recommends default-jre-headless curl ca-certificates
+    - |
+      archive="apache-jmeter-$JMETER_VERSION.tgz"
+      base=https://archive.apache.org/dist/jmeter/binaries
+      curl -fsSLO "$base/$archive"
+      printf '%s  %s\n' 5978a1a35edb5a7d428e270564ff49d2b1b257a65e17a759d259a9283fc17093e522fe46f474a043864aea6910683486340706d745fcdf3db1505fd71e689083 "$archive" > "$archive.sha512"
+      sha512sum -c "$archive.sha512"
+      tar -xzf "$archive"
+  script:
+    - python -m scripts.load_test "$TASKFLOW_BASE_URL" --jmeter "$CI_PROJECT_DIR/apache-jmeter-$JMETER_VERSION/bin/jmeter"
+  artifacts:
+    when: always
+    paths: [load-results/]
+    expire_in: 14 days

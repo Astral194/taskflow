@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.sqlite3
+*.dump
+load-results/
+image.tar
+.deploy/
+backups/
+*.jtl
