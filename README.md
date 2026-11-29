@@ -124,7 +124,7 @@ python scripts/smoke.py http://127.0.0.1:8000
 ### Первый прогон CI
 
 1. Создайте репозиторий на GitHub и отправьте туда проект. В Jenkins установите плагины **Pipeline**, **Git**, **JUnit**, **Credentials Binding** и **SSH Credentials**.
-2. Зарегистрируйте Linux-агент с меткой `taskflow-build`. На нём нужны Git, Python 3.12 с `venv`, Docker с Compose v2, Trivy, Bash, SSH-клиент и `tar`. Пользователь агента должен иметь доступ к Docker.
+2. Зарегистрируйте Linux-агент с меткой `taskflow-build`. На нём нужны Git, Python 3.12 с `venv`, Docker с Compose v2, Bash, SSH-клиент и `tar`. Пользователь агента должен иметь доступ к Docker. Jenkins запускает Trivy из официального контейнера.
 3. Создайте в Jenkins задачу типа **Pipeline**. Выберите **Pipeline script from SCM → Git**, укажите URL GitHub, ветку `*/main` и Script Path `Jenkinsfile`. Для приватного GitHub-репозитория выберите отдельные Credentials с правом чтения кода.
 4. Нажмите **Build Now**. После первого прогона Jenkins проверяет изменения в репозитории примерно каждые пять минут. Результаты pytest видны в **Test Result**, отчёт Trivy и журналы Compose — в артефактах сборки. [Документация Jenkins Pipeline](https://www.jenkins.io/doc/book/pipeline/jenkinsfile/)
 
