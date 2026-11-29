@@ -131,7 +131,8 @@ pipeline {
                             docker login ghcr.io -u "$GHCR_USER" --password-stdin
                         release_image="$TASKFLOW_GHCR_IMAGE:$COMMIT_SHA"
                         docker tag "$LOCAL_IMAGE" "$release_image"
-                        docker push "$release_image"
+                        platform="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$LOCAL_IMAGE")"
+                        docker push --platform "$platform" "$release_image"
                     '''
                 }
             }
