@@ -1,6 +1,6 @@
 # TaskFlow API
 
-Учебный backend для проектов и задач. FastAPI публикует OpenAPI и Swagger UI, PostgreSQL хранит данные, Redis кэширует календарь праздников. Docker Compose запускает сервисы, миграции, мониторинг и резервное копирование. GitLab CI проверяет код и инфраструктуру, публикует образ и доставляет его на отдельный стенд.
+Учебный backend для проектов и задач. FastAPI публикует OpenAPI и Swagger UI, PostgreSQL хранит данные, Redis кэширует календарь праздников. Docker Compose запускает сервисы, миграции, мониторинг и резервное копирование. Jenkins проверяет код и инфраструктуру, публикует образ и доставляет его на отдельный стенд.
 
 ## Локальный запуск
 
@@ -67,7 +67,7 @@ docker compose down
 4. Обновите задачу через `PATCH /api/v1/tasks/{task_id}` с телом `{"status":"done"}`. Проверьте, что задача исчезла из списка просроченных, а процент выполнения стал 100.
 5. Дважды вызовите `GET /api/v1/holidays/2026/US`. Проверьте ключ и оставшийся TTL через `docker compose exec redis redis-cli TTL taskflow:holidays:v4:2026:US`.
 6. Откройте Grafana → Dashboards → TaskFlow → TaskFlow API. После нескольких запросов и двух сборов метрик дашборд покажет RPS, p95, долю HTTP 5xx и доступность цели. Prometheus опрашивает API каждые 10 секунд. ID ресурсов группируются по шаблону маршрута.
-7. Запустите smoke-тест и покажите артефакты реального CI: JUnit, JSON Trivy, журналы Compose и HTML-отчёт JMeter.
+7. Запустите smoke-тест и покажите результаты Jenkins: тесты JUnit, JSON Trivy, журналы Compose и HTML-отчёт JMeter.
 
 ## Разработка и тестирование
 
@@ -82,7 +82,7 @@ python -m ruff format --check .
 python -m pytest -q
 ```
 
-В PowerShell активируйте окружение через `.\.venv\Scripts\Activate.ps1` или вызывайте `.\.venv\Scripts\python.exe`. По умолчанию pytest использует временную SQLite с включёнными внешними ключами, применяет Alembic до `head`, сверяет миграцию с моделями и выполняет `downgrade base`. Выделенная база PostgreSQL и Redis подключаются переменными `TEST_DATABASE_URL` и `TEST_REDIS_URL`. Используйте только тестовые экземпляры, поскольку suite создаёт и удаляет таблицы и тестовые данные. GitLab поднимает оба сервиса и выполняет тесты на них. Сетевые ответы Nager.Date в тестах подменяются контролируемыми данными. Тесты порогов JMeter работают с небольшим входным CSV, который создаётся внутри теста.
+В PowerShell активируйте окружение через `.\.venv\Scripts\Activate.ps1` или вызывайте `.\.venv\Scripts\python.exe`. По умолчанию pytest использует временную SQLite с включёнными внешними ключами, применяет Alembic до `head`, сверяет миграцию с моделями и выполняет `downgrade base`. Выделенная база PostgreSQL и Redis подключаются переменными `TEST_DATABASE_URL` и `TEST_REDIS_URL`. Используйте только тестовые экземпляры, поскольку suite создаёт и удаляет таблицы и тестовые данные. Пайплайн Jenkins запускает автотесты и отдельно проверяет Compose с PostgreSQL и Redis. Сетевые ответы Nager.Date в тестах подменяются контролируемыми данными. Тесты порогов JMeter работают с небольшим входным CSV, который создаётся внутри теста.
 
 ```sh
 python scripts/smoke.py http://127.0.0.1:8000
@@ -115,22 +115,43 @@ docker compose up -d --no-deps --wait api
 python scripts/smoke.py http://127.0.0.1:8000
 ```
 
-Для архивов с другой структурой схемы сначала восстановите их в отдельную чистую БД и проверьте совместимость. Том архивов расположен на той же машине, что и PostgreSQL. Для восстановления после потери диска копируйте готовые архивы на отдельное хранилище. GitLab job `stack-check` проверяет восстановление удалённой тестовой записи из реального PostgreSQL.
+Для архивов с другой структурой схемы сначала восстановите их в отдельную чистую БД и проверьте совместимость. Том архивов расположен на той же машине, что и PostgreSQL. Для восстановления после потери диска копируйте готовые архивы на отдельное хранилище. Стадия Jenkins `Compose and backup` проверяет восстановление удалённой тестовой записи из реального PostgreSQL.
 
-## GitLab CI/CD и отдельный сервер
+## Jenkins CI/CD и GitHub
 
-Родительский пайплайн запускает Ruff, pytest, сборку, Trivy, проверку Compose-стека и публикацию. Trivy сканирует сохранённый образ на уязвимости и секреты. Находки HIGH и CRITICAL завершают job с ошибкой. Проверка стека в параллельной job запускает тот же образ, проверяет smoke, восстановление из бэкапа, Prometheus и Grafana. После обеих проверок пайплайн публикует этот образ под тегом `$CI_COMMIT_SHA` в GitLab Container Registry для защищённой основной ветки. [GitLab Container Registry](https://docs.gitlab.com/user/packages/container_registry/build_and_push_images/)
+В корне лежит `Jenkinsfile`. Стандартный прогон делает checkout, запускает Ruff и pytest, собирает образ, сканирует его Trivy и проверяет запуск Compose и восстановление бэкапа. Затем Jenkins может опубликовать образ в GitHub Container Registry (GHCR) с тегом SHA коммита, развернуть его на сервере и запустить smoke-тест и JMeter. Ошибка на любом этапе останавливает следующие стадии.
 
-Доставка включается переменной `DEPLOY_ENABLED=true`. Child pipeline выполняет `deploy → smoke → load`. Ресурс `taskflow-staging` сериализует всю цепочку, чтобы следующий пайплайн не подменил экземпляр во время проверок текущего. Требуется GitLab 18.2+ для `strategy: mirror`. Для последовательной доставки нескольких поставленных в очередь релизов настройте для ресурса `process_mode=oldest_first` через GitLab API. [Сериализация в GitLab CI](https://docs.gitlab.com/ci/resource_groups/)
+### Первый прогон CI
 
-### Настройка один раз
+1. Создайте репозиторий на GitHub и отправьте туда проект. В Jenkins установите плагины **Pipeline**, **Git**, **JUnit**, **Credentials Binding** и **SSH Credentials**.
+2. Зарегистрируйте Linux-агент с меткой `taskflow-build`. На нём нужны Git, Python 3.12 с `venv`, Docker с Compose v2, Trivy, Bash, SSH-клиент и `tar`. Пользователь агента должен иметь доступ к Docker.
+3. Создайте в Jenkins задачу типа **Pipeline**. Выберите **Pipeline script from SCM → Git**, укажите URL GitHub, ветку `*/main` и Script Path `Jenkinsfile`. Для приватного GitHub-репозитория выберите отдельные Credentials с правом чтения кода.
+4. Нажмите **Build Now**. После первого прогона Jenkins проверяет изменения в репозитории примерно каждые пять минут. Результаты pytest видны в **Test Result**, отчёт Trivy и журналы Compose — в артефактах сборки. [Документация Jenkins Pipeline](https://www.jenkins.io/doc/book/pipeline/jenkinsfile/)
 
-1. Создайте проект GitLab, включите Container Registry и защитите основную ветку. Обычному Docker Runner нужны доступ к используемым реестрам, PyPI и стандартные job без тегов. Для DinD нужен отдельный Runner с тегом `docker-build`. Используйте Docker executor с `privileged=true` и томом `/certs/client` для TLS. Выделите ему изолированную машину. Лимит размера артефактов должен вмещать `image.tar`. [Настройка Docker-in-Docker с TLS](https://docs.gitlab.com/ci/docker/using_docker_build/)
-2. Подготовьте Linux-стенд с Docker Engine, Compose v2.24+, Bash, GNU tar и `flock`. Создайте отдельного SSH-пользователя с правом работать с Docker и каталогом `~/taskflow`. От его имени выполните `docker login` в GitLab Registry с Deploy Token, которому выдано только `read_registry`.
-3. Создайте `~/taskflow/.env` с правами `600`. Возьмите параметры из примера, установите два разных случайных пароля. Оставьте `API_BIND=127.0.0.1`, если API доступен через TLS-прокси на сервере. Swagger и API доступны всем, кто имеет сетевой доступ к сервису, поэтому ограничьте стенд приватной сетью или VPN. Grafana и Prometheus слушают только loopback. Их можно открыть через SSH-туннели, например `ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 user@host`.
-4. Настройте переменные CI/CD типа **File** — `SSH_PRIVATE_KEY` и `SSH_KNOWN_HOSTS`. Для второго файла возьмите ключ хоста из доверенного источника. Добавьте защищённые переменные `DEPLOY_HOST`, `DEPLOY_USER`, `TASKFLOW_BASE_URL` и `DEPLOY_ENABLED=true`. Базовый URL должен быть доступен smoke- и load-runner. Задайте область окружения `*`, чтобы переменные были доступны родительскому trigger и дочерним job. SSH-ключ получает отдельная учётная запись деплоя.
-5. Зарегистрируйте Docker Runner с тегом `taskflow-load` на отдельной машине. Разрешите исходящие соединения к стенду и официальному архиву Apache. Нагрузочный job проверяет SHA-512 архива JMeter перед распаковкой. Для воспроизводимости сравнивайте прогоны на одинаковых конфигурациях стенда и runner.
-6. Отправьте код в защищённую основную ветку. Публикация произойдёт после успешных проверок. Доставка передаёт Compose, мониторинг и скрипты по SSH. Сервер скачивает SHA-тег и сохраняет идентификатор содержимого образа, применяет миграцию и ждёт healthcheck. Перед обновлением работающего стенда создаётся бэкап.
+### Публикация и деплой
+
+Подготовьте отдельный Linux-сервер с Docker, Compose, Bash и `flock`. Jenkins подключается к нему по SSH отдельным пользователем с доступом к Docker. Для JMeter подключите Linux-агент с меткой `taskflow-load` на другой машине. Установите на нём Python 3.12, Java и JMeter 5.6.3, доступный как `jmeter` в `PATH`.
+
+В **Manage Jenkins → System → Global properties → Environment variables** задайте:
+
+| Переменная | Значение |
+| --- | --- |
+| `TASKFLOW_GHCR_IMAGE` | Например, `ghcr.io/your-login/taskflow` латиницей и в нижнем регистре. Без неё стадия публикации пропускается. |
+| `TASKFLOW_DEPLOY_ENABLED` | `true`, когда готовы сервер и Credentials. |
+| `TASKFLOW_DEPLOY_HOST` | Имя или IP SSH-сервера. |
+| `TASKFLOW_BASE_URL` | URL API, доступный агенту сборки и агенту JMeter. |
+
+В **Manage Jenkins → Credentials** создайте записи с такими ID:
+
+| ID | Тип и содержимое |
+| --- | --- |
+| `taskflow-ghcr-push` | Username with password. Логин GitHub и personal access token (classic) с `write:packages`. |
+| `taskflow-ghcr-pull` | Username with password. Логин GitHub и отдельный токен с `read:packages`, которому доступен образ. |
+| `taskflow-deploy-ssh` | SSH Username with private key. Имя пользователя сервера и выделенный ключ деплоя. |
+| `taskflow-known-hosts` | Secret file. Файл `known_hosts` с заранее проверенным ключом сервера. |
+| `taskflow-staging-env` | Secret file. Файл настроек стенда по образцу `.env.example`, со случайными паролями PostgreSQL и Grafana. |
+
+Jenkins отправляет файл окружения на сервер по SSH и запускает существующий скрипт деплоя. Сервер скачивает SHA-тег из GHCR, применяет миграции и запускает Compose. Если нужен внешний доступ к API, используйте приватную сеть или прокси, так как у приложения нет авторизации. После smoke-теста отдельный агент запускает JMeter. HTML-отчёт находится в артефактах сборки под `run-*/load-results/*/html/index.html`. При смене паролей действующей базы и Grafana сначала обновите пароли в самих сервисах, затем обновите Secret file. [Документация GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) · [Jenkins Credentials](https://www.jenkins.io/doc/pipeline/steps/credentials-binding/)
 
 ### Откат
 
